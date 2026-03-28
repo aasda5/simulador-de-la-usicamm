@@ -1,1 +1,177 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistema USICAMM 2026 - Admin & Student</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
+        .glass-card { background: white; border-radius: 24px; box-shadow: 0 15px 50px rgba(0,0,0,0.08); }
+        .hidden { display: none; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center p-4">
 
+    <div class="fixed top-4 right-4 z-50">
+        <button onclick="toggleAdmin()" class="bg-slate-800 text-white px-4 py-2 rounded-lg text-xs font-bold hover:bg-slate-700">
+            <i class="fas fa-user-shield mr-2"></i> PANEL ADMIN
+        </button>
+    </div>
+
+    <div id="app" class="glass-card w-full max-w-2xl p-8 md:p-12">
+        
+        <div id="admin-panel" class="hidden text-center">
+            <h2 class="text-2xl font-bold text-slate-800 mb-6">Configuración de Reactivos</h2>
+            <div class="border-2 border-dashed border-blue-200 rounded-2xl p-8 bg-blue-50 mb-6">
+                <i class="fas fa-file-excel text-4xl text-green-600 mb-4"></i>
+                <p class="text-sm text-slate-600 mb-4">Sube tu archivo **Excel (.xlsx)** con columnas:<br><b>Pregunta | Opción A | Opción B | Opción C | Respuesta Correcta (0-2)</b></p>
+                <input type="file" id="upload-excel" accept=".xlsx, .xls" class="hidden">
+                <label for="upload-excel" class="bg-blue-600 text-white px-6 py-3 rounded-xl font-bold cursor-pointer hover:bg-blue-700 transition-all">
+                    Seleccionar Archivo
+                </label>
+            </div>
+            <div id="status-msg" class="text-sm font-medium text-green-600 mb-4"></div>
+            <button onclick="toggleAdmin()" class="text-slate-400 text-sm underline">Volver a la vista de estudiante</button>
+        </div>
+
+        <div id="setup-screen" class="text-center">
+            <div class="flex justify-center mb-6">
+                <div class="w-16 h-16 bg-blue-600 rounded-full flex items-center justify-center text-white text-2xl shadow-lg">
+                    <i class="fas fa-edit"></i>
+                </div>
+            </div>
+            <span class="inline-block px-4 py-1 rounded-full bg-blue-100 text-blue-700 text-xs font-bold mb-4">USICAMM · ADMISIÓN 2026</span>
+            <h1 class="text-3xl font-extrabold text-slate-800 mb-2">Simulador USICAMM</h1>
+            <p class="text-blue-600 font-semibold mb-8">90 Reactivos · Admisión Primaria</p>
+            
+            <input type="text" id="student-name" placeholder="Tu nombre completo" 
+                class="w-full px-6 py-4 rounded-xl border-2 border-slate-100 mb-4 outline-none focus:border-blue-400">
+            
+            <button onclick="startSimulador()" id="start-btn" class="w-full py-4 rounded-xl bg-blue-600 text-white font-bold shadow-lg hover:bg-blue-700 transition-all">
+                Iniciar Simulador
+            </button>
+        </div>
+
+        <div id="quiz-screen" class="hidden">
+            <div class="flex justify-between items-center mb-6">
+                <span id="timer" class="text-red-500 font-bold text-xl">60:00</span>
+                <span id="progress-text" class="text-slate-400 text-sm font-bold">Pregunta 1/90</span>
+            </div>
+            <div class="w-full bg-slate-100 h-2 rounded-full mb-8">
+                <div id="progress-bar" class="bg-blue-500 h-2 rounded-full" style="width: 0%"></div>
+            </div>
+            <h2 id="question-text" class="text-xl font-bold text-slate-800 mb-6"></h2>
+            <div id="options-container" class="space-y-3"></div>
+        </div>
+
+        <div id="result-screen" class="hidden text-center">
+            <div class="text-5xl mb-4">🎉</div>
+            <h2 class="text-2xl font-bold text-slate-800 mb-2">¡Resultado Final!</h2>
+            <p id="final-name" class="text-slate-500 mb-6"></p>
+            <div id="score-circle" class="text-6xl font-black text-blue-600 mb-8">0/90</div>
+            <button onclick="location.reload()" class="w-full py-4 rounded-xl bg-slate-100 text-slate-600 font-bold hover:bg-slate-200">Reiniciar</button>
+        </div>
+    </div>
+
+    <script>
+        let preguntasBase = []; 
+        let currentIdx = 0;
+        let score = 0;
+        let timerSeconds = 3600;
+        let timerInterval;
+
+        // FUNCIÓN: CARGAR EXCEL (Ruta Administrador)
+        document.getElementById('upload-excel').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                const data = new Uint8Array(event.target.result);
+                const workbook = XLSX.read(data, {type: 'array'});
+                const sheet = workbook.Sheets[workbook.SheetNames[0]];
+                const json = XLSX.utils.sheet_to_json(sheet);
+                
+                // Mapeo de datos del Excel
+                preguntasBase = json.map(row => ({
+                    q: row.Pregunta || row.pregunta,
+                    options: [row["Opción A"], row["Opción B"], row["Opción C"]],
+                    correct: parseInt(row["Respuesta Correcta"]) || 0
+                }));
+
+                document.getElementById('status-msg').innerText = `✅ ¡Éxito! Se cargaron ${preguntasBase.length} reactivos.`;
+                localStorage.setItem('simulador_data', JSON.stringify(preguntasBase));
+            };
+            reader.readAsArrayBuffer(file);
+        });
+
+        // Al cargar la página, recuperar datos guardados
+        window.onload = () => {
+            const saved = localStorage.getItem('simulador_data');
+            if(saved) preguntasBase = JSON.parse(saved);
+        };
+
+        function toggleAdmin() {
+            document.getElementById('admin-panel').classList.toggle('hidden');
+            document.getElementById('setup-screen').classList.toggle('hidden');
+        }
+
+        function startSimulador() {
+            if(preguntasBase.length === 0) {
+                alert("El administrador aún no ha cargado los reactivos.");
+                return;
+            }
+            if(!document.getElementById('student-name').value) {
+                alert("Por favor ingresa tu nombre.");
+                return;
+            }
+            document.getElementById('setup-screen').classList.add('hidden');
+            document.getElementById('quiz-screen').classList.remove('hidden');
+            showQuestion();
+            startTimer();
+        }
+
+        function startTimer() {
+            timerInterval = setInterval(() => {
+                timerSeconds--;
+                let mins = Math.floor(timerSeconds / 60);
+                let secs = timerSeconds % 60;
+                document.getElementById('timer').innerText = `${mins}:${secs < 10 ? '0'+secs : secs}`;
+                if(timerSeconds <= 0) finalize();
+            }, 1000);
+        }
+
+        function showQuestion() {
+            const q = preguntasBase[currentIdx];
+            document.getElementById('progress-text').innerText = `Pregunta ${currentIdx + 1}/${preguntasBase.length}`;
+            document.getElementById('progress-bar').style.width = `${((currentIdx + 1) / preguntasBase.length) * 100}%`;
+            document.getElementById('question-text').innerText = q.q;
+            
+            const container = document.getElementById('options-container');
+            container.innerHTML = '';
+            q.options.forEach((opt, i) => {
+                const btn = document.createElement('button');
+                btn.className = "w-full text-left p-4 rounded-xl border-2 border-slate-100 hover:border-blue-400 hover:bg-blue-50 transition-all text-slate-700 font-medium";
+                btn.innerHTML = `<span class="text-blue-500 font-bold mr-2">${String.fromCharCode(65+i)}.</span> ${opt}`;
+                btn.onclick = () => {
+                    if(i === q.correct) score++;
+                    currentIdx++;
+                    if(currentIdx < preguntasBase.length) showQuestion(); else finalize();
+                };
+                container.appendChild(btn);
+            });
+        }
+
+        function finalize() {
+            clearInterval(timerInterval);
+            document.getElementById('quiz-screen').classList.add('hidden');
+            document.getElementById('result-screen').classList.remove('hidden');
+            document.getElementById('final-name').innerText = document.getElementById('student-name').value;
+            document.getElementById('score-circle').innerText = `${score}/${preguntasBase.length}`;
+        }
+    </script>
+</body>
+</html>
